@@ -304,3 +304,47 @@ def test_web_ui_api_endpoints() -> None:
         server.server_close()
         loop.close()
         storage.close()
+
+
+@pytest.mark.anyio
+async def test_edit_lesson_menu_and_students_toggle() -> None:
+    storage = Storage(":memory:")
+    transport = MockMaxTransport()
+    tz = timezone(timedelta(hours=5))
+
+    async with MaxClient("test-token", transport=transport) as client:
+        handler = UpdateHandler(storage, client, tz, [60, 15])
+        storage.upsert_user(10, "Автор", role="author")
+        storage.upsert_user(20, "Анна", role="student")
+        storage.upsert_user(21, "Борис", role="student")
+
+        lesson = storage.create_lesson(
+            title="История",
+            author_id=10,
+            starts_at=datetime(2027, 4, 1, 12, 0, tzinfo=timezone.utc),
+            duration_minutes=60,
+            student_ids=[20],
+            reminder_offsets_minutes=[60, 15],
+        )
+
+        # Open edit menu & change duration to 90 min
+        await handler.handle_update(
+            {
+                "update_type": "message_callback",
+                "callback": {"callback_id": "cb-1", "user": {"user_id": 10, "name": "Автор"}, "payload": f"edit:dur:{lesson.id}:90"},
+            }
+        )
+        # Toggle student 21 ON
+        await handler.handle_update(
+            {
+                "update_type": "message_callback",
+                "callback": {"callback_id": "cb-2", "user": {"user_id": 10, "name": "Автор"}, "payload": f"edit:students:{lesson.id}:21"},
+            }
+        )
+
+        updated = storage.get_lesson(lesson.id)
+        assert updated is not None
+        assert updated.duration_minutes == 90
+        assert {s.student_id for s in updated.students} == {20, 21}
+
+    storage.close()

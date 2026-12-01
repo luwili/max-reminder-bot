@@ -163,6 +163,41 @@ class UpdateHandler:
             )
             return
 
+        if payload.startswith("edit_"):
+            b64 = payload[5:]
+            padded = b64 + "=" * (-len(b64) % 4)
+            try:
+                data = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+                lesson_id = int(data["id"])
+                starts_at = parse_local_datetime(data["d"], self._tz) if data.get("d") else None
+            except Exception:
+                await self._client.send_message(
+                    "Не удалось прочитать изменения занятия из мини-приложения.",
+                    user_id=user.user_id,
+                )
+                return
+
+            if user.role != "author":
+                user = self._storage.upsert_user(user.user_id, user.name, user.username, role="author")
+
+            lesson = self._storage.get_lesson(lesson_id)
+            if lesson is None or lesson.author_id != user.user_id:
+                await self._client.send_message(f"Занятие #{lesson_id} не найдено.", user_id=user.user_id)
+                return
+
+            offsets = [int(x) for x in data["r"]] if isinstance(data.get("r"), list) and data["r"] else None
+            updated = self._storage.update_lesson(
+                lesson_id,
+                title=(str(data["t"]).strip() if data.get("t") else None),
+                starts_at=starts_at,
+                duration_minutes=(max(5, int(data["m"])) if data.get("m") else None),
+                meeting_link=(str(data["l"]).strip() if "l" in data else None),
+                reminder_offsets_minutes=offsets,
+            )
+            if updated:
+                await self._send_lesson_updated(updated)
+            return
+
         await self._send_welcome(user)
 
     async def _handle_message(self, message: dict[str, Any]) -> None:
@@ -239,6 +274,10 @@ class UpdateHandler:
             await self._handle_cancel_lesson(user, arg)
             return
 
+        if cmd == "/edit_lesson":
+            await self._handle_edit_lesson_cmd(user, arg)
+            return
+
         if cmd == "/remind_test":
             await self._handle_remind_test(user, arg)
             return
@@ -292,6 +331,10 @@ class UpdateHandler:
 
         if payload.startswith("wiz:"):
             await self._handle_wizard_callback(callback_id, user, payload)
+            return
+
+        if payload.startswith("edit:"):
+            await self._handle_edit_callback(callback_id, user, payload)
             return
 
         if payload.startswith("rsvp:"):
@@ -469,9 +512,17 @@ class UpdateHandler:
         text = (
             f"Привет, **{user.name}**!\n"
             f"Ваш MAX ID: `{user.user_id}`\n"
-            f"Текущая роль: **{role_label}**\n\n"
-            "Бот автоматически отправляет напоминания о занятиях ученикам и автору."
+            f"Текущая роль: **{role_label}**\n"
         )
+        if user.role == "author":
+            students = self._storage.list_users(role="student")
+            if students:
+                names = ", ".join(s.name for s in students[:15])
+                more = f" и ещё {len(students) - 15}" if len(students) > 15 else ""
+                text += f"\n👥 **Ученики в боте ({len(students)}):** {names}{more}\n"
+            else:
+                text += "\n👥 Учеников в боте пока нет (попросите учеников нажать «Старт»).\n"
+        text += "\nБот автоматически отправляет напоминания о занятиях ученикам и автору."
         rows: list[list[dict[str, str]]] = [
             [
                 {"text": "🎓 Я ученик", "payload": "role:student"},
@@ -483,10 +534,15 @@ class UpdateHandler:
             rows.append(
                 [
                     {"text": "➕ Создать занятие", "payload": "cmd:add_lesson"},
-                    {"text": "👥 Ученики", "payload": "cmd:students"},
+                    {"text": "✏️ Редактировать", "payload": "cmd:lessons"},
                 ]
             )
-            rows.append([{"text": "⚙️ Настройки напоминаний", "payload": "cmd:settings"}])
+            rows.append(
+                [
+                    {"text": "👥 Ученики", "payload": "cmd:students"},
+                    {"text": "⚙️ Напоминания", "payload": "cmd:settings"},
+                ]
+            )
         await self._client.send_message(text, user_id=user.user_id, attachments=[inline_keyboard(rows)])
 
     async def _send_role_updated(self, user: User) -> None:
@@ -543,6 +599,7 @@ class UpdateHandler:
             await self._client.send_message("Предстоящих занятий пока нет.", user_id=user.user_id)
             return
         lines = ["📅 **Предстоящие занятия:**"]
+        edit_buttons: list[list[dict[str, str]]] = []
         for lesson in lessons:
             local_start = lesson.starts_at.astimezone(self._tz)
             lines.append(
@@ -551,13 +608,23 @@ class UpdateHandler:
             if lesson.meeting_link:
                 lines.append(f"🔗 {lesson.meeting_link}")
             if user.role == "author":
-                confirmed = sum(1 for s in lesson.students if s.rsvp_status == "confirmed")
-                lines.append(f"👥 Учеников: {len(lesson.students)} (подтвердили: {confirmed})")
+                if lesson.students:
+                    st_summary = ", ".join(
+                        f"{s.name} ({'✅' if s.rsvp_status == 'confirmed' else '❌' if s.rsvp_status == 'declined' else '⏳'})"
+                        for s in lesson.students
+                    )
+                    lines.append(f"👥 Ученики ({len(lesson.students)}): {st_summary}")
+                else:
+                    lines.append("👥 Ученики: не назначены")
+                edit_buttons.append(
+                    [{"text": f"✏️ Редактировать #{lesson.id} {lesson.title[:20]}", "payload": f"edit:menu:{lesson.id}"}]
+                )
             else:
                 me = next((s for s in lesson.students if s.student_id == user.user_id), None)
                 badge = RSVP_LABELS.get(me.rsvp_status, "⏳") if me else ""
                 lines.append(f"Статус: {badge}")
-        await self._client.send_message("\n".join(lines), user_id=user.user_id)
+        attachments = [inline_keyboard(edit_buttons)] if edit_buttons else None
+        await self._client.send_message("\n".join(lines), user_id=user.user_id, attachments=attachments)
 
     async def _start_or_parse_add_lesson(self, user: User, arg: str) -> None:
         if user.role != "author":
@@ -746,6 +813,36 @@ class UpdateHandler:
                 student_ids=data["student_ids"],
                 meeting_link=link,
             )
+            return
+
+        if state.step.startswith("edit_"):
+            lesson_id = int(state.data["lesson_id"])
+            field_name = state.step[5:]
+            updated: Lesson | None = None
+            if field_name == "title":
+                updated = self._storage.update_lesson(lesson_id, title=text)
+            elif field_name == "datetime":
+                try:
+                    starts_at = parse_local_datetime(text, self._tz)
+                except ValueError as exc:
+                    await self._client.send_message(str(exc), user_id=user.user_id)
+                    return
+                updated = self._storage.update_lesson(lesson_id, starts_at=starts_at)
+            elif field_name == "duration":
+                try:
+                    mins = max(5, int(text))
+                except ValueError:
+                    await self._client.send_message("Введите целое число минут.", user_id=user.user_id)
+                    return
+                updated = self._storage.update_lesson(lesson_id, duration_minutes=mins)
+            elif field_name == "link":
+                link_val = None if text == "-" else text
+                updated = self._storage.update_lesson(lesson_id, meeting_link=link_val)
+
+            self._wizards.pop(user.user_id, None)
+            if updated:
+                await self._send_lesson_updated(updated)
+                await self._send_edit_menu(user, updated)
 
     def _resolve_student_ids(self, spec: str) -> tuple[list[int], str | None]:
         cleaned = spec.strip().lower()
@@ -811,6 +908,186 @@ class UpdateHandler:
                 logger.warning("Failed to notify student %s about new lesson: %s", st.student_id, exc)
 
         return lesson
+
+    async def _handle_edit_lesson_cmd(self, user: User, arg: str) -> None:
+        if user.role != "author":
+            await self._client.send_message("Редактировать занятия может только автор.", user_id=user.user_id)
+            return
+        try:
+            lesson_id = int(arg)
+        except ValueError:
+            await self._send_lessons_list(user)
+            return
+        lesson = self._storage.get_lesson(lesson_id)
+        if lesson is None or lesson.author_id != user.user_id:
+            await self._client.send_message("Занятие не найдено.", user_id=user.user_id)
+            return
+        await self._send_edit_menu(user, lesson)
+
+    async def _send_edit_menu(self, user: User, lesson: Lesson) -> None:
+        local_start = lesson.starts_at.astimezone(self._tz)
+        reminders = self._storage.get_lesson_reminders(lesson.id)
+        rem_str = ", ".join(format_offset(r["offset_minutes"]) for r in reminders) or "нет"
+        if lesson.students:
+            stu_str = "\n".join(
+                f"  • {s.name} — {RSVP_LABELS.get(s.rsvp_status, s.rsvp_status)}"
+                for s in lesson.students
+            )
+        else:
+            stu_str = "  • пока не назначены"
+        text = (
+            f"✏️ **Редактирование занятия #{lesson.id}**\n"
+            f"📚 Название: **{lesson.title}**\n"
+            f"🕒 Время: **{local_start.strftime('%d.%m.%Y %H:%M')}** ({lesson.duration_minutes} мин.)\n"
+            f"🔔 Напоминания: {rem_str}\n"
+            f"🔗 Ссылка: {lesson.meeting_link or 'нет'}\n"
+            f"👥 **Ученики ({len(lesson.students)}):**\n{stu_str}"
+        )
+        rows = [
+            [
+                {"text": "📝 Название", "payload": f"edit:field:{lesson.id}:title"},
+                {"text": "📅 Дата и время", "payload": f"edit:field:{lesson.id}:datetime"},
+            ],
+            [
+                {"text": "⏱ Длительность", "payload": f"edit:field:{lesson.id}:duration"},
+                {"text": "🔗 Ссылка", "payload": f"edit:field:{lesson.id}:link"},
+            ],
+            [
+                {"text": "👥 Ученики", "payload": f"edit:students:{lesson.id}"},
+                {"text": "📨 Напомнить сейчас", "payload": f"edit:remind:{lesson.id}"},
+            ],
+            [
+                {"text": "🚫 Отменить занятие", "payload": f"edit:cancel:{lesson.id}"},
+                {"text": "⬅️ К списку", "payload": "cmd:lessons"},
+            ],
+        ]
+        await self._client.send_message(text, user_id=user.user_id, attachments=[inline_keyboard(rows)])
+
+    async def _send_lesson_updated(self, lesson: Lesson) -> None:
+        local_start = lesson.starts_at.astimezone(self._tz)
+        await self._client.send_message(
+            f"✅ Занятие **«{lesson.title}»** (#{lesson.id}) обновлено:\n"
+            f"🕒 {local_start.strftime('%d.%m.%Y в %H:%M')} ({lesson.duration_minutes} мин.)",
+            user_id=lesson.author_id,
+        )
+
+    async def _handle_edit_callback(self, callback_id: str, user: User, payload: str) -> None:
+        if user.role != "author":
+            await self._client.answer_callback(callback_id, notification="Доступно только авторам")
+            return
+        parts = payload.split(":")
+        action = parts[1] if len(parts) > 1 else ""
+        try:
+            lesson_id = int(parts[2])
+        except (IndexError, ValueError):
+            await self._client.answer_callback(callback_id, notification="Некорректный ID")
+            return
+
+        lesson = self._storage.get_lesson(lesson_id)
+        if lesson is None or lesson.author_id != user.user_id:
+            await self._client.answer_callback(callback_id, notification="Занятие не найдено")
+            return
+
+        if action == "menu":
+            await self._client.answer_callback(callback_id)
+            await self._send_edit_menu(user, lesson)
+            return
+
+        if action == "remind":
+            sent, failed = await send_lesson_reminder(self._client, lesson, 0, self._tz)
+            await self._client.answer_callback(callback_id, notification=f"Отправлено: {sent}")
+            await self._client.send_message(
+                f"📨 Напоминание отправлено (успешно: {sent}, ошибок: {failed}).",
+                user_id=user.user_id,
+            )
+            return
+
+        if action == "cancel":
+            await self._client.answer_callback(callback_id, notification="Занятие отменено")
+            await self._handle_cancel_lesson(user, str(lesson_id))
+            return
+
+        if action == "dur" and len(parts) >= 4:
+            mins = int(parts[3])
+            updated = self._storage.update_lesson(lesson_id, duration_minutes=mins)
+            await self._client.answer_callback(callback_id, notification=f"{mins} мин.")
+            if updated:
+                await self._send_lesson_updated(updated)
+                await self._send_edit_menu(user, updated)
+            return
+
+        if action == "students":
+            all_students = self._storage.list_users(role="student")
+            if not all_students:
+                await self._client.answer_callback(callback_id, notification="Нет учеников в боте")
+                return
+            enrolled = {s.student_id for s in lesson.students}
+            if len(parts) >= 4:
+                sid = int(parts[3])
+                if sid in enrolled:
+                    enrolled.remove(sid)
+                else:
+                    enrolled.add(sid)
+                updated = self._storage.update_lesson(lesson_id, student_ids=list(enrolled))
+                if updated:
+                    lesson = updated
+                await self._client.answer_callback(callback_id, notification="Состав обновлён")
+            else:
+                await self._client.answer_callback(callback_id)
+
+            rows = [
+                [
+                    {
+                        "text": f"{'☑️' if s.user_id in enrolled else '☐'} {s.name}",
+                        "payload": f"edit:students:{lesson_id}:{s.user_id}",
+                    }
+                ]
+                for s in all_students[:12]
+            ]
+            rows.append([{"text": "✅ Готово", "payload": f"edit:menu:{lesson_id}"}])
+            await self._client.send_message(
+                f"👥 Выберите учеников для занятия **«{lesson.title}»** (#{lesson_id}):",
+                user_id=user.user_id,
+                attachments=[inline_keyboard(rows)],
+            )
+            return
+
+        if action == "field" and len(parts) >= 4:
+            field_name = parts[3]
+            self._wizards[user.user_id] = WizardState(
+                step=f"edit_{field_name}",
+                data={"lesson_id": lesson_id},
+            )
+            await self._client.answer_callback(callback_id)
+            if field_name == "title":
+                await self._client.send_message("Введите новое название занятия:", user_id=user.user_id)
+            elif field_name == "datetime":
+                await self._client.send_message(
+                    "Введите новую дату и время (`ГГГГ-ММ-ДД ЧЧ:ММ` или `ДД.ММ.ГГГГ ЧЧ:ММ`):",
+                    user_id=user.user_id,
+                )
+            elif field_name == "duration":
+                rows = [
+                    [
+                        {"text": "30 мин", "payload": f"edit:dur:{lesson_id}:30"},
+                        {"text": "45 мин", "payload": f"edit:dur:{lesson_id}:45"},
+                        {"text": "60 мин", "payload": f"edit:dur:{lesson_id}:60"},
+                        {"text": "90 мин", "payload": f"edit:dur:{lesson_id}:90"},
+                    ]
+                ]
+                await self._client.send_message(
+                    "Выберите длительность или введите число минут:",
+                    user_id=user.user_id,
+                    attachments=[inline_keyboard(rows)],
+                )
+            elif field_name == "link":
+                await self._client.send_message(
+                    "Отправьте новую ссылку (или `-` чтобы убрать):",
+                    user_id=user.user_id,
+                )
+            return
+
+        await self._client.answer_callback(callback_id, notification="Действие не распознано")
 
     async def _handle_cancel_lesson(self, user: User, arg: str) -> None:
         if user.role != "author":
