@@ -136,37 +136,35 @@ class Storage:
         name: str,
         username: str | None = None,
         role: str | None = None,
+        overwrite_name: bool = False,
     ) -> User:
         now = _to_iso(datetime.now(timezone.utc))
         existing = self.get_user(user_id)
         if existing is None:
             resolved_role = role or "student"
+            resolved_name = name
             self._conn.execute(
                 """
                 INSERT INTO users (user_id, name, username, role, created_at)
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                (user_id, name, username, resolved_role, now),
+                (user_id, resolved_name, username, resolved_role, now),
             )
         else:
             resolved_role = role or existing.role
+            resolved_name = name if overwrite_name else existing.name
+            resolved_username = username if username is not None else existing.username
             self._conn.execute(
                 """
                 UPDATE users
                 SET name = ?, username = ?, role = ?
                 WHERE user_id = ?
                 """,
-                (name, username, resolved_role, user_id),
+                (resolved_name, resolved_username, resolved_role, user_id),
             )
+            username = resolved_username
         self._conn.commit()
-        cols = {
-            r["name"]
-            for r in self._conn.execute("PRAGMA table_info(lessons)").fetchall()
-        }
-        if "client_key" not in cols:
-            self._conn.execute("ALTER TABLE lessons ADD COLUMN client_key TEXT")
-            self._conn.commit()
-        return User(user_id=user_id, name=name, username=username, role=resolved_role)
+        return User(user_id=user_id, name=resolved_name, username=username, role=resolved_role)
 
     def get_user(self, user_id: int) -> User | None:
         row = self._conn.execute(
@@ -259,13 +257,6 @@ class Storage:
                 )
 
         self._conn.commit()
-        cols = {
-            r["name"]
-            for r in self._conn.execute("PRAGMA table_info(lessons)").fetchall()
-        }
-        if "client_key" not in cols:
-            self._conn.execute("ALTER TABLE lessons ADD COLUMN client_key TEXT")
-            self._conn.commit()
         lesson = self.get_lesson(lesson_id)
         assert lesson is not None
         return lesson
@@ -376,13 +367,6 @@ class Storage:
             (lesson_id,),
         )
         self._conn.commit()
-        cols = {
-            r["name"]
-            for r in self._conn.execute("PRAGMA table_info(lessons)").fetchall()
-        }
-        if "client_key" not in cols:
-            self._conn.execute("ALTER TABLE lessons ADD COLUMN client_key TEXT")
-            self._conn.commit()
         return self.get_lesson(lesson_id)
 
     def set_rsvp(self, lesson_id: int, student_id: int, status: str) -> bool:
@@ -397,13 +381,6 @@ class Storage:
             (status, lesson_id, student_id),
         )
         self._conn.commit()
-        cols = {
-            r["name"]
-            for r in self._conn.execute("PRAGMA table_info(lessons)").fetchall()
-        }
-        if "client_key" not in cols:
-            self._conn.execute("ALTER TABLE lessons ADD COLUMN client_key TEXT")
-            self._conn.commit()
         return cur.rowcount > 0
 
     def get_due_reminders(self, now_utc: datetime | None = None) -> list[DueReminder]:
@@ -443,13 +420,6 @@ class Storage:
             (ts, reminder_id),
         )
         self._conn.commit()
-        cols = {
-            r["name"]
-            for r in self._conn.execute("PRAGMA table_info(lessons)").fetchall()
-        }
-        if "client_key" not in cols:
-            self._conn.execute("ALTER TABLE lessons ADD COLUMN client_key TEXT")
-            self._conn.commit()
 
     def get_meta(self, key: str) -> str | None:
         row = self._conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
@@ -464,13 +434,6 @@ class Storage:
             (key, value),
         )
         self._conn.commit()
-        cols = {
-            r["name"]
-            for r in self._conn.execute("PRAGMA table_info(lessons)").fetchall()
-        }
-        if "client_key" not in cols:
-            self._conn.execute("ALTER TABLE lessons ADD COLUMN client_key TEXT")
-            self._conn.commit()
 
     def get_default_reminders(self, fallback: list[int]) -> list[int]:
         raw = self.get_meta("default_reminder_minutes")
@@ -570,11 +533,4 @@ class Storage:
                     )
 
         self._conn.commit()
-        cols = {
-            r["name"]
-            for r in self._conn.execute("PRAGMA table_info(lessons)").fetchall()
-        }
-        if "client_key" not in cols:
-            self._conn.execute("ALTER TABLE lessons ADD COLUMN client_key TEXT")
-            self._conn.commit()
         return self.get_lesson(lesson_id)

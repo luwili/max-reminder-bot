@@ -90,6 +90,7 @@ async def main() -> None:
             tz=config.tz,
             default_reminder_minutes=config.default_reminder_minutes,
             bot_username=bot_username,
+            author_password=config.author_password,
         )
 
         web_server = None

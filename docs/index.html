@@ -30,7 +30,7 @@
     .sub { color: var(--muted); font-size: 0.86rem; margin-bottom: 12px; }
     .tabs {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(3, 1fr);
       gap: 8px;
       margin-bottom: 14px;
     }
@@ -38,9 +38,9 @@
       background: var(--card);
       border: 1px solid var(--border);
       color: var(--muted);
-      padding: 10px;
+      padding: 10px 6px;
       border-radius: 12px;
-      font-size: 0.9rem;
+      font-size: 0.86rem;
       font-weight: 600;
       text-align: center;
       cursor: pointer;
@@ -65,7 +65,7 @@
       margin: 12px 0 6px;
     }
     label:first-child { margin-top: 0; }
-    input[type="text"], input[type="date"], input[type="time"], input[type="number"], input[type="url"] {
+    input[type="text"], input[type="date"], input[type="time"], input[type="url"] {
       width: 100%;
       padding: 10px 12px;
       border-radius: 10px;
@@ -110,6 +110,13 @@
       border: 1px solid var(--border);
       margin-top: 10px;
     }
+    .item-box {
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      margin-top: 8px;
+      background: var(--card-2);
+    }
     .toast {
       position: fixed;
       left: 50%;
@@ -132,8 +139,9 @@
     <div class="sub" id="userBadge">Подключено к боту @se15225472_bot</div>
 
     <div class="tabs">
-      <div class="tab active" onclick="switchTab('create', this)">➕ Новое занятие</div>
+      <div class="tab active" onclick="switchTab('create', this)">➕ Занятие</div>
       <div class="tab" onclick="switchTab('edit', this)">📅 Занятия</div>
+      <div class="tab" onclick="switchTab('students', this)" id="studentsTabBtn">👥 Ученики</div>
     </div>
 
     <div id="tab-create" class="panel active">
@@ -171,6 +179,9 @@
           <span class="chip" onclick="pickDur(90)">90 мин</span>
         </div>
 
+        <label>Ученики для этого занятия</label>
+        <div class="chips" id="lessonStudentChips"></div>
+
         <label>Напомнить заранее (ученикам и автору)</label>
         <div class="chips" id="remChips"></div>
 
@@ -178,7 +189,6 @@
         <input type="url" id="link" placeholder="https://..." />
 
         <button class="btn btn-primary" onclick="sendToBot()">✅ Создать занятие в боте</button>
-        <button class="btn btn-secondary" onclick="openBotPayload('lessons')">📅 Показать занятия и учеников в боте</button>
       </div>
     </div>
 
@@ -186,7 +196,15 @@
       <div class="card">
         <label>Созданные вами занятия</label>
         <div id="savedLessonsList" class="sub" style="margin-bottom:0">Пока пусто</div>
-        <button class="btn btn-secondary" onclick="openBotPayload('lessons')">📋 Управление занятиями в чате</button>
+        <button class="btn btn-secondary" onclick="openBotPayload('lessons')">📋 Все занятия в чате бота</button>
+      </div>
+    </div>
+
+    <div id="tab-students" class="panel">
+      <div class="card">
+        <label>Зарегистрированные ученики</label>
+        <div id="studentsList" class="sub" style="margin-bottom:0">Пока нет учеников</div>
+        <button class="btn btn-primary" onclick="openBotPayload('sync_students')">🔄 Обновить список учеников из бота</button>
       </div>
     </div>
   </div>
@@ -204,12 +222,104 @@
     ];
     let duration = 60;
     let selectedReminders = new Set([1440, 60, 15]);
+    let students = [];
+    let selectedStudentIds = new Set(); // empty = all
 
     function toast(msg) {
       const el = document.getElementById('toast');
       el.textContent = msg;
       el.style.display = 'block';
       setTimeout(() => { el.style.display = 'none'; }, 2500);
+    }
+
+    function fromBase64Url(str) {
+      const b64 = str.replace(/-/g, '+').replace(/_/g, '/');
+      const pad = '='.repeat((4 - (b64.length % 4)) % 4);
+      const bin = atob(b64 + pad);
+      const bytes = Uint8Array.from(bin, ch => ch.charCodeAt(0));
+      return JSON.parse(new TextDecoder().decode(bytes));
+    }
+
+    function toBase64Url(obj) {
+      const bytes = new TextEncoder().encode(JSON.stringify(obj));
+      let bin = '';
+      bytes.forEach(b => { bin += String.fromCharCode(b); });
+      return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    function loadStudentsFromStartParam() {
+      let param = '';
+      try {
+        if (window.WebApp && window.WebApp.initDataUnsafe && window.WebApp.initDataUnsafe.start_param) {
+          param = String(window.WebApp.initDataUnsafe.start_param);
+        }
+      } catch {}
+      if (!param) {
+        const qs = new URLSearchParams(window.location.search);
+        param = qs.get('startapp') || qs.get('stu') || '';
+      }
+      if (param.startsWith('stu_')) {
+        try {
+          const decoded = fromBase64Url(param.slice(4));
+          if (Array.isArray(decoded)) {
+            localStorage.setItem('max_bot_students', JSON.stringify(decoded));
+          }
+        } catch (e) {
+          console.warn('Failed to decode students param:', e);
+        }
+      }
+      try {
+        students = JSON.parse(localStorage.getItem('max_bot_students') || '[]');
+      } catch {
+        students = [];
+      }
+      renderStudents();
+      renderLessonStudentChips();
+    }
+
+    function renderStudents() {
+      const tabBtn = document.getElementById('studentsTabBtn');
+      tabBtn.textContent = `👥 Ученики (${students.length})`;
+      const box = document.getElementById('studentsList');
+      if (!students.length) {
+        box.textContent = 'Ученики ещё не синхронизированы или не зарегистрированы. Нажмите «Обновить список учеников из бота».';
+        return;
+      }
+      box.innerHTML = students.map(s => `
+        <div class="item-box">
+          <strong style="color:var(--text)">🎓 ${escapeHtml(s.n)}</strong><br/>
+          <span style="font-size:0.8rem">ID: ${s.id}</span>
+        </div>
+      `).join('');
+    }
+
+    function renderLessonStudentChips() {
+      const el = document.getElementById('lessonStudentChips');
+      el.innerHTML = '';
+      const allChip = document.createElement('span');
+      allChip.className = 'chip' + (selectedStudentIds.size === 0 ? ' active' : '');
+      allChip.textContent = 'Все ученики';
+      allChip.onclick = () => {
+        selectedStudentIds.clear();
+        renderLessonStudentChips();
+      };
+      el.appendChild(allChip);
+
+      students.forEach(s => {
+        const chip = document.createElement('span');
+        chip.className = 'chip' + (selectedStudentIds.has(s.id) ? ' active' : '');
+        chip.textContent = s.n;
+        chip.onclick = () => {
+          if (selectedStudentIds.has(s.id)) selectedStudentIds.delete(s.id);
+          else selectedStudentIds.add(s.id);
+          renderLessonStudentChips();
+        };
+        el.appendChild(chip);
+      });
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
     }
 
     function renderSavedLessons() {
@@ -220,9 +330,9 @@
         return;
       }
       box.innerHTML = items.map((l, idx) => `
-        <div style="padding:10px;border:1px solid var(--border);border-radius:10px;margin-top:8px;background:var(--card-2)">
-          <strong style="color:var(--text)">${l.t}</strong><br/>
-          <span>🕒 ${l.d} · ${l.m} мин</span>
+        <div class="item-box">
+          <strong style="color:var(--text)">${escapeHtml(l.t)}</strong><br/>
+          <span>🕒 ${escapeHtml(l.d)} · ${l.m} мин</span>
           <div style="display:flex;gap:8px;margin-top:8px">
             <button type="button" class="chip active" onclick="editSaved(${idx})">✏️ Редактировать в боте</button>
             <button type="button" class="chip" style="border-color:#ef4444;color:#fca5a5" onclick="deleteSaved(${idx})">🗑 Удалить</button>
@@ -243,11 +353,8 @@
       const removed = items.splice(idx, 1)[0];
       localStorage.setItem('max_created_lessons', JSON.stringify(items));
       renderSavedLessons();
-      if (removed && removed.c) {
-        openBotPayload('del_' + removed.c);
-      } else {
-        toast('Удалено из списка');
-      }
+      if (removed && removed.c) openBotPayload('del_' + removed.c);
+      else toast('Удалено из списка');
     }
 
     function switchTab(name, btn) {
@@ -256,6 +363,7 @@
       btn.classList.add('active');
       document.getElementById('tab-' + name).classList.add('active');
       if (name === 'edit') renderSavedLessons();
+      if (name === 'students') renderStudents();
     }
 
     function pickTime(val) {
@@ -288,13 +396,6 @@
       });
     }
 
-    function toBase64Url(obj) {
-      const bytes = new TextEncoder().encode(JSON.stringify(obj));
-      let bin = '';
-      bytes.forEach(b => { bin += String.fromCharCode(b); });
-      return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    }
-
     function openBotPayload(payload) {
       const url = `https://max.ru/${BOT_USERNAME}?start=${payload}`;
       if (window.WebApp && typeof window.WebApp.openMaxLink === 'function') {
@@ -313,13 +414,17 @@
       if (!title) return toast('Введите название занятия');
       if (!date || !time) return toast('Выберите дату и время');
 
+      const studentsSpec = selectedStudentIds.size > 0
+        ? [...selectedStudentIds].join(',')
+        : 'all';
+
       const data = {
         c: String(Date.now()),
         t: title,
         d: `${date} ${time}`,
         m: duration,
         r: [...selectedReminders].sort((a, b) => b - a),
-        s: 'all',
+        s: studentsSpec,
       };
       if (link) data.l = link;
 
@@ -330,8 +435,7 @@
       openBotPayload('add_' + toBase64Url(data));
     }
 
-    const today = new Date().toISOString().slice(0, 10);
-    document.getElementById('date').value = today;
+    document.getElementById('date').value = new Date().toISOString().slice(0, 10);
     renderRemChips();
 
     try {
@@ -344,6 +448,8 @@
         }
       }
     } catch {}
+
+    loadStudentsFromStartParam();
   </script>
 </body>
 </html>

@@ -78,13 +78,32 @@ class UpdateHandler:
         tz: tzinfo,
         default_reminder_minutes: list[int],
         bot_username: str | None = None,
+        author_password: str = "dsn83zs199",
     ) -> None:
         self._storage = storage
         self._client = client
         self._tz = tz
         self._fallback_reminders = default_reminder_minutes
-        self._bot_username = bot_username
+        self._bot_username = bot_username or "se15225472_bot"
+        self._author_password = author_password
         self._wizards: dict[int, WizardState] = {}
+
+    def _miniapp_students_url(self) -> str:
+        """Build a MAX Mini App deep link carrying all registered students."""
+        students = self._storage.list_users(role="student")
+        items: list[dict[str, Any]] = []
+        for s in students:
+            candidate = items + [{"id": s.user_id, "n": s.name[:40]}]
+            encoded = base64.urlsafe_b64encode(
+                json.dumps(candidate, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            ).decode("ascii").rstrip("=")
+            if len(encoded) > 490:
+                break
+            items = candidate
+        b64 = base64.urlsafe_b64encode(
+            json.dumps(items, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        ).decode("ascii").rstrip("=")
+        return f"https://max.ru/{self._bot_username}?startapp=stu_{b64}"
 
     def _active_reminders(self) -> list[int]:
         return self._storage.get_default_reminders(self._fallback_reminders)
@@ -117,6 +136,13 @@ class UpdateHandler:
             await self._send_lessons_list(user)
             return
 
+        if payload == "sync_students":
+            if user.role != "author":
+                await self._prompt_author_password(user)
+                return
+            await self._send_students_list(user)
+            return
+
         if payload.startswith("rem_"):
             raw_offsets = [int(x) for x in payload[4:].split("_") if x.isdigit()]
             if raw_offsets:
@@ -142,7 +168,8 @@ class UpdateHandler:
                 return
 
             if user.role != "author":
-                user = self._storage.upsert_user(user.user_id, user.name, user.username, role="author")
+                await self._prompt_author_password(user)
+                return
 
             student_ids, err = self._resolve_student_ids(str(data.get("s") or "all"))
             if err:
@@ -165,24 +192,26 @@ class UpdateHandler:
             return
 
         if payload.startswith("del_"):
+            if user.role != "author":
+                await self._prompt_author_password(user)
+                return
             client_key = payload[4:].strip()
             lesson = self._storage.get_lesson_by_client_key(client_key)
             if lesson is None or lesson.status == "cancelled":
                 await self._client.send_message("Занятие уже удалено или не найдено.", user_id=user.user_id)
                 return
-            if user.role != "author":
-                user = self._storage.upsert_user(user.user_id, user.name, user.username, role="author")
             await self._handle_cancel_lesson(user, str(lesson.id))
             return
 
         if payload.startswith("ed_"):
+            if user.role != "author":
+                await self._prompt_author_password(user)
+                return
             client_key = payload[3:].strip()
             lesson = self._storage.get_lesson_by_client_key(client_key)
             if lesson is None or lesson.status == "cancelled":
                 await self._send_lessons_list(user)
                 return
-            if user.role != "author":
-                user = self._storage.upsert_user(user.user_id, user.name, user.username, role="author")
             await self._send_edit_menu(user, lesson)
             return
 
@@ -201,7 +230,8 @@ class UpdateHandler:
                 return
 
             if user.role != "author":
-                user = self._storage.upsert_user(user.user_id, user.name, user.username, role="author")
+                await self._prompt_author_password(user)
+                return
 
             lesson = self._storage.get_lesson(lesson_id)
             if lesson is None or lesson.author_id != user.user_id:
@@ -267,9 +297,10 @@ class UpdateHandler:
             return
 
         if cmd == "/role":
-            if arg in ("author", "student"):
-                updated = self._storage.upsert_user(user.user_id, user.name, user.username, role=arg)
-                await self._send_role_updated(updated)
+            if arg == "author":
+                await self._prompt_author_password(user)
+            elif arg == "student":
+                await self._prompt_student_fullname(user)
             else:
                 await self._client.send_message(
                     "Укажите роль: `/role author` (автор занятий) или `/role student` (ученик).",
@@ -322,10 +353,13 @@ class UpdateHandler:
 
         if payload.startswith("role:"):
             new_role = payload.split(":", 1)[1]
-            if new_role in ("author", "student"):
-                updated = self._storage.upsert_user(user.user_id, user.name, user.username, role=new_role)
-                await self._client.answer_callback(callback_id, notification="Роль обновлена")
-                await self._send_role_updated(updated)
+            if new_role == "author":
+                await self._client.answer_callback(callback_id, notification="Требуется пароль")
+                await self._prompt_author_password(user)
+                return
+            if new_role == "student":
+                await self._client.answer_callback(callback_id, notification="Введите имя и фамилию")
+                await self._prompt_student_fullname(user)
                 return
 
         if payload == "cmd:lessons":
@@ -530,6 +564,29 @@ class UpdateHandler:
             except MaxApiError as exc:
                 logger.warning("Failed to notify author %s on RSVP: %s", lesson.author_id, exc)
 
+    async def _prompt_author_password(self, user: User) -> None:
+        if user.role == "author":
+            await self._client.send_message(
+                "Вы уже находитесь в роли **👨‍🏫 Автор занятий**.",
+                user_id=user.user_id,
+            )
+            await self._send_welcome(user)
+            return
+        self._wizards[user.user_id] = WizardState(step="author_password")
+        await self._client.send_message(
+            "🔐 Введите пароль для доступа к роли **автора занятий** (или `/cancel` для отмены):",
+            user_id=user.user_id,
+        )
+
+    async def _prompt_student_fullname(self, user: User) -> None:
+        self._storage.upsert_user(user.user_id, user.name, user.username, role="student")
+        self._wizards[user.user_id] = WizardState(step="student_fullname")
+        await self._client.send_message(
+            "🎓 Вы выбрали роль **Ученик**.\n"
+            "📝 Введите ваши **Имя и Фамилию** (например: `Иван Петров`), чтобы преподаватель видел вас в списке:",
+            user_id=user.user_id,
+        )
+
     async def _send_welcome(self, user: User) -> None:
         role_label = "👨‍🏫 Автор занятий" if user.role == "author" else "🎓 Ученик"
         text = (
@@ -565,6 +622,15 @@ class UpdateHandler:
             [{"text": "📅 Мои занятия", "payload": "cmd:lessons"}],
         ]
         if user.role == "author":
+            students = self._storage.list_users(role="student")
+            rows.append(
+                [
+                    {
+                        "text": f"📱 Мини-приложение (учеников: {len(students)})",
+                        "url": self._miniapp_students_url(),
+                    }
+                ]
+            )
             rows.append(
                 [
                     {"text": "➕ Создать занятие", "payload": "cmd:add_lesson"},
@@ -623,11 +689,19 @@ class UpdateHandler:
                 user_id=user.user_id,
             )
             return
-        lines = ["👥 **Зарегистрированные ученики:**"]
+        lines = [f"👥 **Зарегистрированные ученики ({len(students)}):**"]
         for st in students:
             uname = f" (@{st.username})" if st.username else ""
-            lines.append(f"• {st.name}{uname} — ID: `{st.user_id}`")
-        await self._client.send_message("\n".join(lines), user_id=user.user_id)
+            lines.append(f"• **{st.name}**{uname} — ID: `{st.user_id}`")
+        await self._client.send_message(
+            "\n".join(lines),
+            user_id=user.user_id,
+            attachments=[
+                inline_keyboard(
+                    [[{"text": "📱 Открыть список учеников в мини-приложении", "url": self._miniapp_students_url()}]]
+                )
+            ],
+        )
 
     async def _send_lessons_list(self, user: User) -> None:
         lessons = self._storage.list_lessons_for_user(user.user_id, role=user.role)
@@ -804,6 +878,66 @@ class UpdateHandler:
 
     async def _handle_wizard_step(self, user: User, text: str) -> None:
         state = self._wizards[user.user_id]
+        if state.step == "author_password":
+            if text.strip() == self._author_password:
+                self._wizards.pop(user.user_id, None)
+                updated = self._storage.upsert_user(user.user_id, user.name, user.username, role="author")
+                await self._client.send_message(
+                    "✅ Пароль принят! Роль изменена на **👨‍🏫 Автор занятий**.",
+                    user_id=user.user_id,
+                )
+                await self._send_welcome(updated)
+            else:
+                await self._client.send_message(
+                    "❌ Неверный пароль. Попробуйте ещё раз или отправьте `/cancel`.",
+                    user_id=user.user_id,
+                )
+            return
+
+        if state.step == "student_fullname":
+            full_name = " ".join(text.strip().split())
+            if len(full_name) < 2:
+                await self._client.send_message(
+                    "Введите корректные **Имя и Фамилию** (минимум 2 символа):",
+                    user_id=user.user_id,
+                )
+                return
+            self._wizards.pop(user.user_id, None)
+            updated = self._storage.upsert_user(
+                user.user_id,
+                full_name,
+                user.username,
+                role="student",
+                overwrite_name=True,
+            )
+            await self._client.send_message(
+                f"✅ Сохранено! Вы зарегистрированы как ученик: **{updated.name}**.",
+                user_id=user.user_id,
+            )
+            for author in self._storage.list_users(role="author"):
+                if author.user_id == updated.user_id:
+                    continue
+                try:
+                    await self._client.send_message(
+                        f"🎓 Новый ученик в боте: **{updated.name}** (ID: `{updated.user_id}`)",
+                        user_id=author.user_id,
+                        attachments=[
+                            inline_keyboard(
+                                [
+                                    [
+                                        {
+                                            "text": "📱 Открыть мини-приложение с учениками",
+                                            "url": self._miniapp_students_url(),
+                                        }
+                                    ]
+                                ]
+                            )
+                        ],
+                    )
+                except MaxApiError as exc:
+                    logger.warning("Failed to notify author %s about new student: %s", author.user_id, exc)
+            return
+
         if state.step == "title":
             state.data["title"] = text
             state.step = "date"

@@ -55,6 +55,7 @@ class Config:
     ssl_verify: bool | str
     web_host: str = "127.0.0.1"
     web_port: int = 8080
+    author_password: str = "dsn83zs199"
 
 
 def load_config(require_token: bool = True) -> Config:
@@ -76,4 +77,5 @@ def load_config(require_token: bool = True) -> Config:
         ssl_verify=parse_ssl_verify(os.getenv("MAX_SSL_VERIFY", "true")),
         web_host=os.getenv("WEB_HOST", "127.0.0.1").strip() or "127.0.0.1",
         web_port=int(os.getenv("WEB_PORT", "8080")),
+        author_password=os.getenv("AUTHOR_PASSWORD", "dsn83zs199").strip() or "dsn83zs199",
     )

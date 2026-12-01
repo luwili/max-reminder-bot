@@ -97,13 +97,22 @@ async def test_command_flow_wizard_and_rsvp_notifies_author() -> None:
                 },
             }
         )
-        # Author registers and switches role
+        # Author registers and switches role (now requires password)
         await handler.handle_update(
             {
                 "update_type": "message_created",
                 "message": {
                     "sender": {"user_id": 10, "name": "Елена"},
                     "body": {"text": "/role author"},
+                },
+            }
+        )
+        await handler.handle_update(
+            {
+                "update_type": "message_created",
+                "message": {
+                    "sender": {"user_id": 10, "name": "Елена"},
+                    "body": {"text": "dsn83zs199"},
                 },
             }
         )
@@ -360,6 +369,7 @@ async def test_miniapp_client_key_sync_add_edit_delete() -> None:
 
     async with MaxClient("test-token", transport=transport) as client:
         handler = UpdateHandler(storage, client, tz, [60, 15])
+        storage.upsert_user(10, "Автор", role="author")
         payload_obj = {
             "c": "1796089999",
             "t": "Биология",
@@ -390,5 +400,69 @@ async def test_miniapp_client_key_sync_add_edit_delete() -> None:
             }
         )
         assert storage.list_lessons_for_user(10, role="author") == []
+
+    storage.close()
+
+
+@pytest.mark.anyio
+async def test_author_password_and_student_fullname_sync() -> None:
+    storage = Storage(":memory:")
+    transport = MockMaxTransport()
+    tz = timezone(timedelta(hours=5))
+
+    async with MaxClient("test-token", transport=transport) as client:
+        handler = UpdateHandler(storage, client, tz, [60, 15], author_password="dsn83zs199")
+
+        # User 10 tries to become author with wrong password first
+        await handler.handle_update(
+            {
+                "update_type": "message_callback",
+                "callback": {"callback_id": "cb-a1", "user": {"user_id": 10, "name": "Препод"}, "payload": "role:author"},
+            }
+        )
+        await handler.handle_update(
+            {
+                "update_type": "message_created",
+                "message": {"sender": {"user_id": 10, "name": "Препод"}, "body": {"text": "wrongpass"}},
+            }
+        )
+        assert storage.get_user(10).role == "student"
+
+        # Now enters correct password
+        await handler.handle_update(
+            {
+                "update_type": "message_created",
+                "message": {"sender": {"user_id": 10, "name": "Препод"}, "body": {"text": "dsn83zs199"}},
+            }
+        )
+        assert storage.get_user(10).role == "author"
+
+        # User 20 chooses student and enters Имя и Фамилию
+        await handler.handle_update(
+            {
+                "update_type": "message_callback",
+                "callback": {"callback_id": "cb-s1", "user": {"user_id": 20, "name": "user20"}, "payload": "role:student"},
+            }
+        )
+        await handler.handle_update(
+            {
+                "update_type": "message_created",
+                "message": {"sender": {"user_id": 20, "name": "user20"}, "body": {"text": "Иван Петров"}},
+            }
+        )
+        assert storage.get_user(20).name == "Иван Петров"
+
+        # Subsequent message with MAX nickname does NOT overwrite custom Имя и Фамилия
+        await handler.handle_update(
+            {
+                "update_type": "message_created",
+                "message": {"sender": {"user_id": 20, "name": "user20"}, "body": {"text": "/lessons"}},
+            }
+        )
+        assert storage.get_user(20).name == "Иван Петров"
+
+        # Mini App sync URL contains encoded student list
+        url = handler._miniapp_students_url()
+        assert "startapp=stu_" in url
 
     storage.close()
