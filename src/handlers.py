@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import json
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone, tzinfo
@@ -94,7 +96,11 @@ class UpdateHandler:
             if raw_user:
                 user_id, name, username = _extract_user_info(raw_user)
                 user = self._storage.upsert_user(user_id, name, username)
-                await self._send_welcome(user)
+                payload = (update.get("payload") or "").strip()
+                if payload:
+                    await self._handle_start_payload(user, payload)
+                else:
+                    await self._send_welcome(user)
             return
 
         if update_type == "message_created":
@@ -104,6 +110,60 @@ class UpdateHandler:
         if update_type == "message_callback":
             await self._handle_callback(update.get("callback") or {})
             return
+
+    async def _handle_start_payload(self, user: User, payload: str) -> None:
+        """Handle deep-link payloads sent directly from the MAX Mini App."""
+        if payload == "lessons":
+            await self._send_lessons_list(user)
+            return
+
+        if payload.startswith("rem_"):
+            raw_offsets = [int(x) for x in payload[4:].split("_") if x.isdigit()]
+            if raw_offsets:
+                updated = self._storage.set_default_reminders(raw_offsets)
+                labels = ", ".join(format_offset(m) for m in updated)
+                await self._client.send_message(
+                    f"⚙️ Напоминания обновлены: **{labels}**",
+                    user_id=user.user_id,
+                )
+                return
+
+        if payload.startswith("add_"):
+            b64 = payload[4:]
+            padded = b64 + "=" * (-len(b64) % 4)
+            try:
+                data = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+                starts_at = parse_local_datetime(data["d"], self._tz)
+            except Exception:
+                await self._client.send_message(
+                    "Не удалось прочитать данные занятия из мини-приложения.",
+                    user_id=user.user_id,
+                )
+                return
+
+            if user.role != "author":
+                user = self._storage.upsert_user(user.user_id, user.name, user.username, role="author")
+
+            student_ids, err = self._resolve_student_ids(str(data.get("s") or "all"))
+            if err:
+                await self._client.send_message(err, user_id=user.user_id)
+                return
+
+            offsets = data.get("r")
+            if isinstance(offsets, list) and offsets:
+                self._storage.set_default_reminders([int(x) for x in offsets])
+
+            await self._finalize_lesson(
+                author=user,
+                title=str(data.get("t") or "Занятие").strip(),
+                starts_at=starts_at,
+                duration_minutes=max(5, int(data.get("m") or 60)),
+                student_ids=student_ids,
+                meeting_link=(str(data["l"]).strip() if data.get("l") else None),
+            )
+            return
+
+        await self._send_welcome(user)
 
     async def _handle_message(self, message: dict[str, Any]) -> None:
         sender = message.get("sender") or {}
