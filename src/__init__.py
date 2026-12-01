@@ -1,0 +1,1 @@
+"""MAX reminder bot package."""

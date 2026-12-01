@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>Напоминания о занятиях — MAX Mini App</title>
+  <script src="https://st.max.ru/js/max-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --card-2: #263349;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --ok: #22c55e;
+      --danger: #ef4444;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      padding-bottom: 40px;
+    }
+    .wrap { max-width: 680px; margin: 0 auto; padding: 16px; }
+    header { margin-bottom: 16px; }
+    h1 { font-size: 1.3rem; margin: 0 0 4px; }
+    .sub { color: var(--muted); font-size: 0.88rem; }
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .tab {
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 10px 8px;
+      border-radius: 12px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      text-align: center;
+      cursor: pointer;
+    }
+    .tab.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    label {
+      display: block;
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin: 12px 0 6px;
+    }
+    label:first-child { margin-top: 0; }
+    input[type="text"], input[type="date"], input[type="time"], input[type="number"], input[type="url"] {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      color: var(--text);
+      font-size: 0.95rem;
+    }
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
+    .chip {
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      color: var(--text);
+      padding: 6px 11px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      cursor: pointer;
+      user-select: none;
+    }
+    .chip.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 600;
+    }
+    .btn {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 11px;
+      border: none;
+      font-size: 0.94rem;
+      font-weight: 600;
+      cursor: pointer;
+      margin-top: 10px;
+    }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-secondary { background: var(--card-2); color: var(--text); border: 1px solid var(--border); }
+    .btn-danger { background: rgba(239,68,68,0.16); color: #fca5a5; border: 1px solid rgba(239,68,68,0.35); width: auto; padding: 6px 10px; font-size: 0.8rem; margin-top: 0; }
+    .cmd-box {
+      background: #0b1220;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.82rem;
+      color: #93c5fd;
+      word-break: break-all;
+      margin-top: 10px;
+    }
+    .lesson-card {
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 10px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      background: rgba(59,130,246,0.18);
+      color: #93c5fd;
+      margin-right: 5px;
+      margin-top: 4px;
+    }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%);
+      background: #0b1220;
+      border: 1px solid var(--accent);
+      color: var(--text);
+      padding: 10px 16px;
+      border-radius: 12px;
+      font-size: 0.88rem;
+      display: none;
+      z-index: 99;
+      max-width: 90%;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>🔔 Напоминания о занятиях</h1>
+      <div class="sub" id="userBadge">Удобная настройка расписания для бота @se15225472_bot</div>
+    </header>
+
+    <div class="tabs">
+      <div class="tab active" onclick="switchTab('create', this)">➕ Занятие</div>
+      <div class="tab" onclick="switchTab('list', this)">📅 Расписание</div>
+      <div class="tab" onclick="switchTab('settings', this)">⚙️ Настройки</div>
+    </div>
+
+    <div id="tab-create" class="panel active">
+      <div class="card">
+        <label>Название занятия</label>
+        <input type="text" id="title" placeholder="Например: Математика — подготовка к ЕГЭ" oninput="updatePreview()" />
+
+        <div class="row-2">
+          <div>
+            <label>Дата</label>
+            <input type="date" id="date" onchange="updatePreview()" />
+          </div>
+          <div>
+            <label>Время</label>
+            <input type="time" id="time" value="18:00" onchange="updatePreview()" />
+          </div>
+        </div>
+
+        <div class="chips" id="timeChips">
+          <span class="chip" onclick="pickTime('10:00')">10:00</span>
+          <span class="chip" onclick="pickTime('12:00')">12:00</span>
+          <span class="chip" onclick="pickTime('14:00')">14:00</span>
+          <span class="chip" onclick="pickTime('16:00')">16:00</span>
+          <span class="chip active" onclick="pickTime('18:00')">18:00</span>
+          <span class="chip" onclick="pickTime('19:00')">19:00</span>
+          <span class="chip" onclick="pickTime('20:00')">20:00</span>
+          <span class="chip" onclick="pickTime('21:00')">21:00</span>
+        </div>
+
+        <label>Длительность (минуты)</label>
+        <div class="chips" id="durChips">
+          <span class="chip" onclick="pickDur(30)">30 мин</span>
+          <span class="chip" onclick="pickDur(45)">45 мин</span>
+          <span class="chip active" onclick="pickDur(60)">60 мин</span>
+          <span class="chip" onclick="pickDur(90)">90 мин</span>
+          <span class="chip" onclick="pickDur(120)">120 мин</span>
+        </div>
+        <input type="number" id="duration" value="60" min="5" style="margin-top:8px" oninput="updatePreview()" />
+
+        <label>За сколько напоминать</label>
+        <div class="chips" id="remChips"></div>
+
+        <label>Ученики (all — все, или ID через запятую)</label>
+        <input type="text" id="students" value="all" oninput="updatePreview()" />
+
+        <label>Ссылка на занятие (необязательно)</label>
+        <input type="url" id="link" placeholder="https://..." oninput="updatePreview()" />
+
+        <label>Готовая команда для бота:</label>
+        <div class="cmd-box" id="cmdPreview"></div>
+
+        <button class="btn btn-primary" onclick="saveAndCopy()">📋 Скопировать команду и сохранить</button>
+      </div>
+    </div>
+
+    <div id="tab-list" class="panel">
+      <div class="card">
+        <div id="lessonsContainer"></div>
+      </div>
+    </div>
+
+    <div id="tab-settings" class="panel">
+      <div class="card">
+        <label>URL сервера бота (необязательно, если развёрнут на VPS)</label>
+        <input type="url" id="apiUrl" placeholder="https://your-bot-server.example.com" />
+        <button class="btn btn-secondary" onclick="saveApiUrl()">💾 Сохранить URL сервера</button>
+      </div>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const PRESETS = [
+      { min: 1440, label: '24 часа' },
+      { min: 120, label: '2 часа' },
+      { min: 60, label: '1 час' },
+      { min: 30, label: '30 мин' },
+      { min: 15, label: '15 мин' },
+      { min: 5, label: '5 мин' },
+    ];
+    let selectedReminders = new Set([1440, 60, 15]);
+    let lessons = JSON.parse(localStorage.getItem('max_bot_lessons') || '[]');
+
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.display = 'block';
+      setTimeout(() => { el.style.display = 'none'; }, 3000);
+    }
+
+    function switchTab(name, btn) {
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('tab-' + name).classList.add('active');
+      if (name === 'list') renderLessons();
+    }
+
+    function pickTime(val) {
+      document.getElementById('time').value = val;
+      document.querySelectorAll('#timeChips .chip').forEach(c => c.classList.toggle('active', c.textContent === val));
+      updatePreview();
+    }
+
+    function pickDur(val) {
+      document.getElementById('duration').value = val;
+      document.querySelectorAll('#durChips .chip').forEach(c => c.classList.toggle('active', c.textContent.startsWith(val + ' ')));
+      updatePreview();
+    }
+
+    function renderRemChips() {
+      const el = document.getElementById('remChips');
+      el.innerHTML = '';
+      PRESETS.forEach(p => {
+        const chip = document.createElement('span');
+        chip.className = 'chip' + (selectedReminders.has(p.min) ? ' active' : '');
+        chip.textContent = p.label;
+        chip.onclick = () => {
+          if (selectedReminders.has(p.min)) selectedReminders.delete(p.min);
+          else selectedReminders.add(p.min);
+          renderRemChips();
+        };
+        el.appendChild(chip);
+      });
+    }
+
+    function buildCommand() {
+      const title = document.getElementById('title').value.trim() || 'Занятие';
+      const date = document.getElementById('date').value || new Date().toISOString().slice(0, 10);
+      const time = document.getElementById('time').value || '18:00';
+      const dur = document.getElementById('duration').value || '60';
+      const stu = document.getElementById('students').value.trim() || 'all';
+      const link = document.getElementById('link').value.trim();
+      let cmd = `/add_lesson ${title} | ${date} ${time} | ${dur} | ${stu}`;
+      if (link) cmd += ` | ${link}`;
+      return cmd;
+    }
+
+    function updatePreview() {
+      document.getElementById('cmdPreview').textContent = buildCommand();
+    }
+
+    async function saveAndCopy() {
+      const cmd = buildCommand();
+      const item = {
+        id: Date.now(),
+        title: document.getElementById('title').value.trim() || 'Занятие',
+        date: document.getElementById('date').value,
+        time: document.getElementById('time').value,
+        duration: document.getElementById('duration').value,
+        students: document.getElementById('students').value.trim() || 'all',
+        link: document.getElementById('link').value.trim(),
+        reminders: [...selectedReminders].sort((a, b) => b - a),
+        cmd,
+      };
+      lessons.unshift(item);
+      localStorage.setItem('max_bot_lessons', JSON.stringify(lessons));
+
+      try {
+        await navigator.clipboard.writeText(cmd);
+        toast('Команда скопирована! Вставьте её в чат с ботом.');
+      } catch {
+        toast('Сохранено! Скопируйте команду из поля выше.');
+      }
+    }
+
+    function renderLessons() {
+      const box = document.getElementById('lessonsContainer');
+      if (!lessons.length) {
+        box.innerHTML = '<div class="sub">Сохранённых занятий пока нет</div>';
+        return;
+      }
+      box.innerHTML = lessons.map(l => `
+        <div class="lesson-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <strong>${l.title}</strong>
+            <button class="btn btn-danger" onclick="deleteLesson(${l.id})">Удалить</button>
+          </div>
+          <div class="sub" style="margin-top:4px">🕒 ${l.date} ${l.time} · ${l.duration} мин · 👥 ${l.students}</div>
+          <div>${l.reminders.map(m => `<span class="badge">За ${m >= 60 ? (m/60) + 'ч' : m + 'м'}</span>`).join('')}</div>
+          <div class="cmd-box" style="cursor:pointer" onclick="copyText('${l.cmd.replace(/'/g, "\\'")}')">${l.cmd}</div>
+        </div>
+      `).join('');
+    }
+
+    async function copyText(t) {
+      try { await navigator.clipboard.writeText(t); toast('Скопировано!'); } catch {}
+    }
+
+    function deleteLesson(id) {
+      lessons = lessons.filter(l => l.id !== id);
+      localStorage.setItem('max_bot_lessons', JSON.stringify(lessons));
+      renderLessons();
+    }
+
+    function saveApiUrl() {
+      localStorage.setItem('max_bot_api_url', document.getElementById('apiUrl').value.trim());
+      toast('URL сохранён');
+    }
+
+    // Init
+    document.getElementById('date').value = new Date().toISOString().slice(0, 10);
+    document.getElementById('apiUrl').value = localStorage.getItem('max_bot_api_url') || '';
+    renderRemChips();
+    updatePreview();
+
+    try {
+      if (window.WebApp) {
+        window.WebApp.ready();
+        const u = window.WebApp.initDataUnsafe && window.WebApp.initDataUnsafe.user;
+        if (u) {
+          const name = [u.first_name, u.last_name].filter(Boolean).join(' ') || u.username || '';
+          if (name) document.getElementById('userBadge').textContent = `Привет, ${name}! (@se15225472_bot)`;
+        }
+      }
+    } catch {}
+  </script>
+</body>
+</html>
