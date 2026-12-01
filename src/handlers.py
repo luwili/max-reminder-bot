@@ -522,6 +522,17 @@ class UpdateHandler:
                 text += f"\n👥 **Ученики в боте ({len(students)}):** {names}{more}\n"
             else:
                 text += "\n👥 Учеников в боте пока нет (попросите учеников нажать «Старт»).\n"
+
+            lessons = self._storage.list_lessons_for_user(user.user_id, role="author")
+            if lessons:
+                text += f"\n📅 **Все ваши занятия ({len(lessons)}):**\n"
+                for l in lessons[:15]:
+                    local_start = l.starts_at.astimezone(self._tz)
+                    text += f"• **#{l.id} {l.title}** — {local_start.strftime('%d.%m %H:%M')} ({len(l.students)} уч.)\n"
+                if len(lessons) > 15:
+                    text += f"…и ещё {len(lessons) - 15}\n"
+            else:
+                text += "\n📅 Занятий пока нет.\n"
         text += "\nБот автоматически отправляет напоминания о занятиях ученикам и автору."
         rows: list[list[dict[str, str]]] = [
             [
@@ -543,6 +554,8 @@ class UpdateHandler:
                     {"text": "⚙️ Напоминания", "payload": "cmd:settings"},
                 ]
             )
+            for l in self._storage.list_lessons_for_user(user.user_id, role="author")[:5]:
+                rows.append([{"text": f"✏️ #{l.id} {l.title[:22]}", "payload": f"edit:menu:{l.id}"}])
         await self._client.send_message(text, user_id=user.user_id, attachments=[inline_keyboard(rows)])
 
     async def _send_role_updated(self, user: User) -> None:
@@ -893,6 +906,16 @@ class UpdateHandler:
             f"👥 Учеников: {len(lesson.students)}\n"
             f"🔔 Напоминания запланированы: {offsets_str}",
             user_id=author.user_id,
+            attachments=[
+                inline_keyboard(
+                    [
+                        [
+                            {"text": f"✏️ Редактировать #{lesson.id}", "payload": f"edit:menu:{lesson.id}"},
+                            {"text": "📅 Все занятия", "payload": "cmd:lessons"},
+                        ]
+                    ]
+                )
+            ],
         )
 
         for st in lesson.students:

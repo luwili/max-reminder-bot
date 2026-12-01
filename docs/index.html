@@ -183,6 +183,10 @@
     </div>
 
     <div id="tab-edit" class="panel">
+      <div class="card" style="margin-bottom:12px">
+        <label>Созданные вами занятия</label>
+        <div id="savedLessonsList" class="sub" style="margin-bottom:0">Пока пусто</div>
+      </div>
       <div class="card">
         <label>Номер занятия (#ID из списка в боте)</label>
         <input type="number" id="editId" min="1" placeholder="Например: 1" />
@@ -234,11 +238,40 @@
       setTimeout(() => { el.style.display = 'none'; }, 2500);
     }
 
+    function renderSavedLessons() {
+      const box = document.getElementById('savedLessonsList');
+      const items = JSON.parse(localStorage.getItem('max_created_lessons') || '[]');
+      if (!items.length) {
+        box.textContent = 'Пока нет созданных занятий. Нажмите «Создать занятие в боте» или откройте список в чате.';
+        return;
+      }
+      box.innerHTML = items.map((l, idx) => `
+        <div style="padding:8px 10px;border:1px solid var(--border);border-radius:10px;margin-top:6px;background:var(--card-2);cursor:pointer" onclick="fillEdit(${idx})">
+          <strong style="color:var(--text)">${l.t}</strong><br/>
+          <span>🕒 ${l.d} · ${l.m} мин</span>
+        </div>
+      `).join('');
+    }
+
+    function fillEdit(idx) {
+      const items = JSON.parse(localStorage.getItem('max_created_lessons') || '[]');
+      const l = items[idx];
+      if (!l) return;
+      document.getElementById('editTitle').value = l.t || '';
+      const [d, t] = (l.d || '').split(' ');
+      if (d) document.getElementById('editDate').value = d;
+      if (t) document.getElementById('editTime').value = t;
+      if (l.m) document.getElementById('editDuration').value = l.m;
+      if (l.l) document.getElementById('editLink').value = l.l;
+      toast('Данные подставлены — укажите #ID из бота и сохраните');
+    }
+
     function switchTab(name, btn) {
       document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
       document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
       btn.classList.add('active');
       document.getElementById('tab-' + name).classList.add('active');
+      if (name === 'edit') renderSavedLessons();
     }
 
     function pickTime(val) {
@@ -304,6 +337,10 @@
         s: 'all',
       };
       if (link) data.l = link;
+
+      const saved = JSON.parse(localStorage.getItem('max_created_lessons') || '[]');
+      saved.unshift(data);
+      localStorage.setItem('max_created_lessons', JSON.stringify(saved.slice(0, 30)));
 
       openBotPayload('add_' + toBase64Url(data));
     }

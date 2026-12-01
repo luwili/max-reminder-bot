@@ -308,10 +308,10 @@ class Storage:
                 SELECT l.*, u.name AS author_name
                 FROM lessons l
                 JOIN users u ON u.user_id = l.author_id
-                WHERE l.author_id = ? AND l.status = 'scheduled' AND l.starts_at >= ?
+                WHERE l.author_id = ? AND l.status = 'scheduled'
                 ORDER BY l.starts_at ASC
                 """,
-                (user_id, cutoff),
+                (user_id,),
             ).fetchall()
         else:
             rows = self._conn.execute(
