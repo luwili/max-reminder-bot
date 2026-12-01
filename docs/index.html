@@ -242,15 +242,27 @@
       const box = document.getElementById('savedLessonsList');
       const items = JSON.parse(localStorage.getItem('max_created_lessons') || '[]');
       if (!items.length) {
-        box.textContent = 'Пока нет созданных занятий. Нажмите «Создать занятие в боте» или откройте список в чате.';
+        box.textContent = 'Пока нет созданных занятий.';
         return;
       }
       box.innerHTML = items.map((l, idx) => `
-        <div style="padding:8px 10px;border:1px solid var(--border);border-radius:10px;margin-top:6px;background:var(--card-2);cursor:pointer" onclick="fillEdit(${idx})">
+        <div style="padding:10px;border:1px solid var(--border);border-radius:10px;margin-top:8px;background:var(--card-2)">
           <strong style="color:var(--text)">${l.t}</strong><br/>
           <span>🕒 ${l.d} · ${l.m} мин</span>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <button type="button" class="chip active" onclick="fillEdit(${idx})">✏️ Редактировать</button>
+            <button type="button" class="chip" style="border-color:#ef4444;color:#fca5a5" onclick="deleteSaved(${idx})">🗑 Удалить</button>
+          </div>
         </div>
       `).join('');
+    }
+
+    function deleteSaved(idx) {
+      const items = JSON.parse(localStorage.getItem('max_created_lessons') || '[]');
+      items.splice(idx, 1);
+      localStorage.setItem('max_created_lessons', JSON.stringify(items));
+      renderSavedLessons();
+      toast('Удалено из списка (для отмены в боте нажмите «🗑 Удалить» в чате)');
     }
 
     function fillEdit(idx) {

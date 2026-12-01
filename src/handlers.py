@@ -611,8 +611,39 @@ class UpdateHandler:
         if not lessons:
             await self._client.send_message("Предстоящих занятий пока нет.", user_id=user.user_id)
             return
-        lines = ["📅 **Предстоящие занятия:**"]
-        edit_buttons: list[list[dict[str, str]]] = []
+
+        if user.role == "author":
+            for lesson in lessons:
+                local_start = lesson.starts_at.astimezone(self._tz)
+                if lesson.students:
+                    st_summary = ", ".join(
+                        f"{s.name} ({'✅' if s.rsvp_status == 'confirmed' else '❌' if s.rsvp_status == 'declined' else '⏳'})"
+                        for s in lesson.students
+                    )
+                else:
+                    st_summary = "пока нет"
+                card_lines = [
+                    f"📚 **#{lesson.id} {lesson.title}**",
+                    f"🕒 {local_start.strftime('%d.%m.%Y %H:%M')} ({lesson.duration_minutes} мин.)",
+                    f"👥 Ученики ({len(lesson.students)}): {st_summary}",
+                ]
+                if lesson.meeting_link:
+                    card_lines.append(f"🔗 {lesson.meeting_link}")
+                buttons = [
+                    [
+                        {"text": "✏️ Редактировать", "payload": f"edit:menu:{lesson.id}"},
+                        {"text": "📨 Напомнить", "payload": f"edit:remind:{lesson.id}"},
+                        {"text": "🗑 Удалить", "payload": f"edit:cancel:{lesson.id}"},
+                    ]
+                ]
+                await self._client.send_message(
+                    "\n".join(card_lines),
+                    user_id=user.user_id,
+                    attachments=[inline_keyboard(buttons)],
+                )
+            return
+
+        lines = ["📅 **Ваши занятия:**"]
         for lesson in lessons:
             local_start = lesson.starts_at.astimezone(self._tz)
             lines.append(
@@ -620,24 +651,10 @@ class UpdateHandler:
             )
             if lesson.meeting_link:
                 lines.append(f"🔗 {lesson.meeting_link}")
-            if user.role == "author":
-                if lesson.students:
-                    st_summary = ", ".join(
-                        f"{s.name} ({'✅' if s.rsvp_status == 'confirmed' else '❌' if s.rsvp_status == 'declined' else '⏳'})"
-                        for s in lesson.students
-                    )
-                    lines.append(f"👥 Ученики ({len(lesson.students)}): {st_summary}")
-                else:
-                    lines.append("👥 Ученики: не назначены")
-                edit_buttons.append(
-                    [{"text": f"✏️ Редактировать #{lesson.id} {lesson.title[:20]}", "payload": f"edit:menu:{lesson.id}"}]
-                )
-            else:
-                me = next((s for s in lesson.students if s.student_id == user.user_id), None)
-                badge = RSVP_LABELS.get(me.rsvp_status, "⏳") if me else ""
-                lines.append(f"Статус: {badge}")
-        attachments = [inline_keyboard(edit_buttons)] if edit_buttons else None
-        await self._client.send_message("\n".join(lines), user_id=user.user_id, attachments=attachments)
+            me = next((s for s in lesson.students if s.student_id == user.user_id), None)
+            badge = RSVP_LABELS.get(me.rsvp_status, "⏳") if me else ""
+            lines.append(f"Статус: {badge}")
+        await self._client.send_message("\n".join(lines), user_id=user.user_id)
 
     async def _start_or_parse_add_lesson(self, user: User, arg: str) -> None:
         if user.role != "author":
