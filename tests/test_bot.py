@@ -348,3 +348,47 @@ async def test_edit_lesson_menu_and_students_toggle() -> None:
         assert {s.student_id for s in updated.students} == {20, 21}
 
     storage.close()
+
+
+@pytest.mark.anyio
+async def test_miniapp_client_key_sync_add_edit_delete() -> None:
+    import base64
+
+    storage = Storage(":memory:")
+    transport = MockMaxTransport()
+    tz = timezone(timedelta(hours=5))
+
+    async with MaxClient("test-token", transport=transport) as client:
+        handler = UpdateHandler(storage, client, tz, [60, 15])
+        payload_obj = {
+            "c": "1796089999",
+            "t": "Биология",
+            "d": "2027-05-01 18:00",
+            "m": 60,
+            "r": [60, 15],
+            "s": "all",
+        }
+        b64 = base64.urlsafe_b64encode(json.dumps(payload_obj).encode()).decode().rstrip("=")
+
+        await handler.handle_update(
+            {
+                "update_type": "bot_started",
+                "user": {"user_id": 10, "name": "Автор"},
+                "payload": f"add_{b64}",
+            }
+        )
+        lessons = storage.list_lessons_for_user(10, role="author")
+        assert len(lessons) == 1
+        assert lessons[0].title == "Биология"
+
+        # Delete from Mini App via del_<client_key>
+        await handler.handle_update(
+            {
+                "update_type": "bot_started",
+                "user": {"user_id": 10, "name": "Автор"},
+                "payload": "del_1796089999",
+            }
+        )
+        assert storage.list_lessons_for_user(10, role="author") == []
+
+    storage.close()

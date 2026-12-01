@@ -224,19 +224,30 @@
           <strong style="color:var(--text)">${l.t}</strong><br/>
           <span>🕒 ${l.d} · ${l.m} мин</span>
           <div style="display:flex;gap:8px;margin-top:8px">
-            <button type="button" class="chip active" onclick="openBotPayload('lessons')">✏️ Редактировать в боте</button>
+            <button type="button" class="chip active" onclick="editSaved(${idx})">✏️ Редактировать в боте</button>
             <button type="button" class="chip" style="border-color:#ef4444;color:#fca5a5" onclick="deleteSaved(${idx})">🗑 Удалить</button>
           </div>
         </div>
       `).join('');
     }
 
+    function editSaved(idx) {
+      const items = JSON.parse(localStorage.getItem('max_created_lessons') || '[]');
+      const item = items[idx];
+      if (item && item.c) openBotPayload('ed_' + item.c);
+      else openBotPayload('lessons');
+    }
+
     function deleteSaved(idx) {
       const items = JSON.parse(localStorage.getItem('max_created_lessons') || '[]');
-      items.splice(idx, 1);
+      const removed = items.splice(idx, 1)[0];
       localStorage.setItem('max_created_lessons', JSON.stringify(items));
       renderSavedLessons();
-      toast('Удалено из списка');
+      if (removed && removed.c) {
+        openBotPayload('del_' + removed.c);
+      } else {
+        toast('Удалено из списка');
+      }
     }
 
     function switchTab(name, btn) {
@@ -303,6 +314,7 @@
       if (!date || !time) return toast('Выберите дату и время');
 
       const data = {
+        c: String(Date.now()),
         t: title,
         d: `${date} ${time}`,
         m: duration,

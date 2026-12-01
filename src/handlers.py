@@ -160,7 +160,30 @@ class UpdateHandler:
                 duration_minutes=max(5, int(data.get("m") or 60)),
                 student_ids=student_ids,
                 meeting_link=(str(data["l"]).strip() if data.get("l") else None),
+                client_key=(str(data["c"]).strip() if data.get("c") else None),
             )
+            return
+
+        if payload.startswith("del_"):
+            client_key = payload[4:].strip()
+            lesson = self._storage.get_lesson_by_client_key(client_key)
+            if lesson is None or lesson.status == "cancelled":
+                await self._client.send_message("Занятие уже удалено или не найдено.", user_id=user.user_id)
+                return
+            if user.role != "author":
+                user = self._storage.upsert_user(user.user_id, user.name, user.username, role="author")
+            await self._handle_cancel_lesson(user, str(lesson.id))
+            return
+
+        if payload.startswith("ed_"):
+            client_key = payload[3:].strip()
+            lesson = self._storage.get_lesson_by_client_key(client_key)
+            if lesson is None or lesson.status == "cancelled":
+                await self._send_lessons_list(user)
+                return
+            if user.role != "author":
+                user = self._storage.upsert_user(user.user_id, user.name, user.username, role="author")
+            await self._send_edit_menu(user, lesson)
             return
 
         if payload.startswith("edit_"):
@@ -903,6 +926,7 @@ class UpdateHandler:
         duration_minutes: int,
         student_ids: list[int],
         meeting_link: str | None,
+        client_key: str | None = None,
     ) -> Lesson:
         offsets = self._active_reminders()
         lesson = self._storage.create_lesson(
@@ -913,6 +937,7 @@ class UpdateHandler:
             student_ids=student_ids,
             reminder_offsets_minutes=offsets,
             meeting_link=meeting_link,
+            client_key=client_key,
         )
         local_start = lesson.starts_at.astimezone(self._tz)
         offsets_str = ", ".join(format_offset(m) for m in offsets)
