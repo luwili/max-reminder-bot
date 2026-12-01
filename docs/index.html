@@ -133,7 +133,7 @@
 
     <div class="tabs">
       <div class="tab active" onclick="switchTab('create', this)">➕ Новое занятие</div>
-      <div class="tab" onclick="switchTab('edit', this)">✏️ Редактировать</div>
+      <div class="tab" onclick="switchTab('edit', this)">📅 Занятия</div>
     </div>
 
     <div id="tab-create" class="panel active">
@@ -183,36 +183,10 @@
     </div>
 
     <div id="tab-edit" class="panel">
-      <div class="card" style="margin-bottom:12px">
+      <div class="card">
         <label>Созданные вами занятия</label>
         <div id="savedLessonsList" class="sub" style="margin-bottom:0">Пока пусто</div>
-      </div>
-      <div class="card">
-        <label>Номер занятия (#ID из списка в боте)</label>
-        <input type="number" id="editId" min="1" placeholder="Например: 1" />
-
-        <label>Новое название (необязательно)</label>
-        <input type="text" id="editTitle" placeholder="Оставьте пустым, чтобы не менять" />
-
-        <div class="row-2">
-          <div>
-            <label>Новая дата</label>
-            <input type="date" id="editDate" />
-          </div>
-          <div>
-            <label>Новое время</label>
-            <input type="time" id="editTime" value="18:00" />
-          </div>
-        </div>
-
-        <label>Новая длительность (минуты)</label>
-        <input type="number" id="editDuration" min="5" placeholder="60" />
-
-        <label>Новая ссылка (или пусто)</label>
-        <input type="url" id="editLink" placeholder="https://..." />
-
-        <button class="btn btn-primary" onclick="sendEditToBot()">💾 Сохранить изменения в боте</button>
-        <button class="btn btn-secondary" onclick="openBotPayload('lessons')">📋 Открыть меню редактирования в чате</button>
+        <button class="btn btn-secondary" onclick="openBotPayload('lessons')">📋 Управление занятиями в чате</button>
       </div>
     </div>
   </div>
@@ -250,7 +224,7 @@
           <strong style="color:var(--text)">${l.t}</strong><br/>
           <span>🕒 ${l.d} · ${l.m} мин</span>
           <div style="display:flex;gap:8px;margin-top:8px">
-            <button type="button" class="chip active" onclick="fillEdit(${idx})">✏️ Редактировать</button>
+            <button type="button" class="chip active" onclick="openBotPayload('lessons')">✏️ Редактировать в боте</button>
             <button type="button" class="chip" style="border-color:#ef4444;color:#fca5a5" onclick="deleteSaved(${idx})">🗑 Удалить</button>
           </div>
         </div>
@@ -262,20 +236,7 @@
       items.splice(idx, 1);
       localStorage.setItem('max_created_lessons', JSON.stringify(items));
       renderSavedLessons();
-      toast('Удалено из списка (для отмены в боте нажмите «🗑 Удалить» в чате)');
-    }
-
-    function fillEdit(idx) {
-      const items = JSON.parse(localStorage.getItem('max_created_lessons') || '[]');
-      const l = items[idx];
-      if (!l) return;
-      document.getElementById('editTitle').value = l.t || '';
-      const [d, t] = (l.d || '').split(' ');
-      if (d) document.getElementById('editDate').value = d;
-      if (t) document.getElementById('editTime').value = t;
-      if (l.m) document.getElementById('editDuration').value = l.m;
-      if (l.l) document.getElementById('editLink').value = l.l;
-      toast('Данные подставлены — укажите #ID из бота и сохраните');
+      toast('Удалено из списка');
     }
 
     function switchTab(name, btn) {
@@ -357,28 +318,8 @@
       openBotPayload('add_' + toBase64Url(data));
     }
 
-    function sendEditToBot() {
-      const id = parseInt(document.getElementById('editId').value, 10);
-      if (!id) return toast('Укажите номер занятия (#ID)');
-
-      const data = { id };
-      const title = document.getElementById('editTitle').value.trim();
-      const date = document.getElementById('editDate').value;
-      const time = document.getElementById('editTime').value;
-      const dur = parseInt(document.getElementById('editDuration').value, 10);
-      const link = document.getElementById('editLink').value.trim();
-
-      if (title) data.t = title;
-      if (date && time) data.d = `${date} ${time}`;
-      if (dur) data.m = dur;
-      if (link) data.l = link;
-
-      openBotPayload('edit_' + toBase64Url(data));
-    }
-
     const today = new Date().toISOString().slice(0, 10);
     document.getElementById('date').value = today;
-    document.getElementById('editDate').value = today;
     renderRemChips();
 
     try {
