@@ -66,23 +66,24 @@ async def main() -> None:
         base_url=config.api_base_url,
         ssl_verify=config.ssl_verify,
     ) as client:
-        me = await client.get_me()
-        bot_username = me.get("username")
-        logger.info("Connected to MAX Bot API as %s (id=%s, username=%s)", me.get("name"), me.get("user_id"), bot_username)
+        me: dict = {}
+        for attempt in range(1, 6):
+            try:
+                me = await client.get_me()
+                break
+            except Exception as exc:
+                if attempt == 5:
+                    raise
+                logger.warning("Failed to connect to MAX API (attempt %d/5): %s", attempt, exc)
+                await asyncio.sleep(3)
 
-        try:
-            await client.set_my_commands(
-                [
-                    {"name": "start", "description": "Главное меню и панель расписания"},
-                    {"name": "add_lesson", "description": "Создать занятие"},
-                    {"name": "lessons", "description": "Предстоящие занятия"},
-                    {"name": "settings", "description": "Настройка напоминаний"},
-                    {"name": "students", "description": "Список учеников"},
-                ]
-            )
-            logger.info("Registered bot commands menu in MAX")
-        except MaxApiError as exc:
-            logger.warning("Could not register bot commands: %s", exc)
+        bot_username = me.get("username")
+        logger.info(
+            "Connected to MAX Bot API as %s (id=%s, username=%s)",
+            me.get("name"),
+            me.get("user_id"),
+            bot_username,
+        )
 
         handler = UpdateHandler(
             storage=storage,

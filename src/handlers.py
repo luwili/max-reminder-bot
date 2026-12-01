@@ -282,7 +282,7 @@ class UpdateHandler:
 
         if cmd == "/cancel":
             if self._wizards.pop(user.user_id, None) is not None:
-                await self._client.send_message("❌ Создание занятия отменено.", user_id=user.user_id)
+                await self._client.send_message("❌ Действие отменено.", user_id=user.user_id)
             else:
                 await self._client.send_message("Нет активного действия для отмены.", user_id=user.user_id)
             return
@@ -685,8 +685,13 @@ class UpdateHandler:
         students = self._storage.list_users(role="student")
         if not students:
             await self._client.send_message(
-                "Пока нет зарегистрированных учеников. Попросите ученика написать боту `/start`.",
+                "Пока нет зарегистрированных учеников. Попросите ученика написать боту `/start` и выбрать роль «Ученик».",
                 user_id=user.user_id,
+                attachments=[
+                    inline_keyboard(
+                        [[{"text": "📱 Обновить мини-приложение (0 учеников)", "url": self._miniapp_students_url()}]]
+                    )
+                ],
             )
             return
         lines = [f"👥 **Зарегистрированные ученики ({len(students)}):**"]
@@ -1183,8 +1188,8 @@ class UpdateHandler:
             return
 
         lesson = self._storage.get_lesson(lesson_id)
-        if lesson is None or lesson.author_id != user.user_id:
-            await self._client.answer_callback(callback_id, notification="Занятие не найдено")
+        if lesson is None or lesson.author_id != user.user_id or lesson.status == "cancelled":
+            await self._client.answer_callback(callback_id, notification="Занятие не найдено или уже удалено")
             return
 
         if action == "menu":
